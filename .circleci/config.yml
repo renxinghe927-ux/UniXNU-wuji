@@ -272,15 +272,17 @@ jobs:
             echo "FD ok: $size bytes $got"
 
       - run:
-          name: Checkout AdrenoMetal at patch-carrying pin
+          name: Stage AdrenoMetal checkout at the catalog path
           command: |
             set -euo pipefail
-            if [ ! -d AdrenoMetal ]; then
-              git clone -q https://github.com/UniXNU/AdrenoMetal.git AdrenoMetal
-              git -C AdrenoMetal checkout -q 401a23fe907da922bbab72b0ffb5d1fbb497e7f3
+            [ -d UniXNU ] || { echo "UniXNU checkout missing"; exit 1; }
+            if [ ! -d UniXNU/drivers/AdrenoMetal/.git ]; then
+              rm -rf UniXNU/drivers/AdrenoMetal
+              git clone -q https://github.com/UniXNU/AdrenoMetal.git UniXNU/drivers/AdrenoMetal
+              git -C UniXNU/drivers/AdrenoMetal checkout -q 401a23fe907da922bbab72b0ffb5d1fbb497e7f3
             fi
-            echo "patches: $(ls AdrenoMetal/bridge/patches | wc -l | tr -d ' ')"
-            ls AdrenoMetal/bridge/patches | head -n 3
+            echo "HEAD: $(git -C UniXNU/drivers/AdrenoMetal rev-parse --short HEAD)"
+            echo "patches: $(ls UniXNU/drivers/AdrenoMetal/bridge/patches | wc -l | tr -d ' ')"
 
       - run:
           name: Check free disk before IPSW work
@@ -306,8 +308,7 @@ jobs:
               export XNU_EXTRA_CFLAGS="$std -D__ARM_ARCH_8_2__=1"
             fi
             sudo -E env "PATH=$PATH" "UNIXNU_UNIQUE_CHIP_ID=${UNIXNU_UNIQUE_CHIP_ID}" \
-              ./unixnu build kernel userdata payload -D ../device --init-data \
-                --local-module driver:AdrenoMetal=$PWD/../AdrenoMetal
+              ./unixnu build kernel userdata payload -D ../device --init-data
 
       - run:
           name: Locate build outputs
