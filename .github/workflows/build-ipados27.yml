@@ -6,6 +6,9 @@ name: Build Wuji iPadOS 27.0.1 (24A446, arm64e)
 on:
   workflow_dispatch:
     inputs:
+      runner:
+        description: "Runner label (macos-26 | macos-15)"
+        default: "macos-26"
       unixnu_rev:
         description: "Upstream UniXNU core commit SHA"
         required: false
