@@ -306,6 +306,32 @@ jobs:
             sed -i.bak 's/bfb49d4e7230e03898a51dea0d51c2ba79e69645/401a23fe907da922bbab72b0ffb5d1fbb497e7f3/' components.toml 2>/dev/null || true
             grep -n 'revision = "401a23fe907da922bbab72b0ffb5d1fbb497e7f3"' components.toml | head -2 || true
 
+            # AdrenoMetal 的 dependencies 含 Adreno740，选中它就等于把 Adreno740（build_stage=kernel，
+            # build = build-arm-driver.py）一起选中；kernel.archive_plan() 会把所有"已选且 kernel 阶段有 build"
+            # 的组件列进 required，board.toml 的 archives 没有 component:Adreno740，于是报
+            # "[kernel] archives needs component entries for: Adreno740"。
+            # wuji 不用 NativeAdreno 内核驱动（图形走 GOP / offline IAB 路径），所以这里只清空它的
+            # build/outputs：目录仍旧检出并被 tree.assemble 链接，供 build-adreno-metal-plugin.py 的
+            # -I drivers/Adreno740 头文件使用，但不再要求内核提供该归档、内核产物与原来保持一致。
+            python3 - <<'PY'
+            import re
+            path = 'components.toml'
+            text = open(path).read()
+            parts = text.split('\n[[component]]\n')
+            hit = 0
+            for i, seg in enumerate(parts):
+                head, sep, body = seg.partition('\n')
+                if head.strip() != 'id = "Adreno740"':
+                    continue
+                body = re.sub(r'(?m)^build = \[.*?\]$', 'build = []', body, count=1)
+                body = re.sub(r'(?m)^outputs = \[.*?\]$', 'outputs = []', body, count=1)
+                parts[i] = head + sep + body
+                hit += 1
+            open(path, 'w').write('\n[[component]]\n'.join(parts))
+            print('Adreno740 neutralized:', hit)
+            PY
+            grep -n -A6 'id = "Adreno740"' components.toml | grep -E 'id = |build = |outputs = ' || true
+
       - run:
           name: Check free disk before IPSW work
           command: |
