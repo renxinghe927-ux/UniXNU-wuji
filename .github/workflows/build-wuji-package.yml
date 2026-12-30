@@ -15,7 +15,7 @@ on:
         default: "wuji-pe-v1"
       uefi_repo:
         description: "Firmware checkout (owner/repo)"
-        default: "1801662994-lang/uefi-wuji"
+        default: "renxinghe927-ux/uefi-wuji"
       uefi_ref:
         description: "Firmware checkout ref"
         default: "wuji"
@@ -33,7 +33,7 @@ env:
   HOMEBREW_NO_AUTO_UPDATE: "1"
   HOMEBREW_NO_INSTALL_CLEANUP: "1"
   HOMEBREW_NO_ENV_HINTS: "1"
-  PRIV_REPO: "1801662994-lang/UniXNU-wuji-artifacts"
+  PRIV_REPO: "renxinghe927-ux/UniXNU-wuji-artifacts"
   UNIXNU_REV: "0ae5817064e64896e2bdb1b73ec5bbce6d7d68ff"
 
 jobs:
@@ -69,7 +69,7 @@ jobs:
           set -euo pipefail
           cd uefi
           git config "submodule.Binaries.url" \
-            "https://x-access-token:${GH_TOKEN}@github.com/1801662994-lang/Device-Binaries.git"
+            "https://x-access-token:${GH_TOKEN}@github.com/renxinghe927-ux/Device-Binaries.git"
           git submodule update --init --recursive
           find Binaries -type f | sort | head -40
 
