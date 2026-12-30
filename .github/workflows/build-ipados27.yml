@@ -179,7 +179,21 @@ jobs:
         working-directory: UniXNU
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: ./unixnu build kernel -D "$UNIXNU_DEVICE"
+        run: |
+          set -euo pipefail
+          # Apple clang 17 (Xcode 26.3) defines only __ARM_ARCH_8_3__ for -arch arm64e,
+          # while xnu libkern/os/atomic_private.h needs __ARM_ARCH_8_2__ to select the
+          # CAS/LSE path; sched_clutch.c hard-errors otherwise. __ARM_FEATURE_ATOMICS is
+          # already set, so LSE is available. Add the macro only if the toolchain omits it.
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          std="-Wno-reserved-identifier -Wno-pre-c11-compat -Wno-missing-designated-field-initializers -Wno-suggest-override -Wno-unnecessary-virtual-specifier -Wno-suggest-destructor-override -Wno-ms-bitfield-padding"
+          if clang -arch arm64e -isysroot "$SDK" -dM -E -x c /dev/null 2>/dev/null | grep -q '__ARM_ARCH_8_2__'; then
+            echo "toolchain defines __ARM_ARCH_8_2__ for arm64e; no shim needed"
+          else
+            echo "toolchain lacks __ARM_ARCH_8_2__ for arm64e; injecting -D__ARM_ARCH_8_2__=1"
+            export XNU_EXTRA_CFLAGS="$std -D__ARM_ARCH_8_2__=1"
+          fi
+          ./unixnu build kernel -D "$UNIXNU_DEVICE"
 
       - name: Publish kernel to private renxinghe927-ux/UniXNU-wuji-artifacts Release
         if: inputs.publish_private_tag != ''
