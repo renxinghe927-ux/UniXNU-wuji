@@ -13,7 +13,9 @@ kit = "wuji"
 
 [components]
 # iPadOS 27.0.1 (24A446, arm64e) core + connectivity components registered in UniXNU components.toml.
-include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "XnuPrelink", "DarwinBoot", "GopFramebuffer", "AppleKeyStoreState", "VerifiedRoot", "QcomGeniSpi", "QcaBluetooth", "ArmSmmu4K", "AdrenoPM4"]
+# AdrenoMetal 必须显式列入：它是 payload 里 Metal 桥/插件的构建输入，没有组件依赖它，
+# 不写进 include 就不会被 tree.assemble 链接到 tree/drivers/AdrenoMetal。
+include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "XnuPrelink", "DarwinBoot", "GopFramebuffer", "AppleKeyStoreState", "VerifiedRoot", "QcomGeniSpi", "QcaBluetooth", "ArmSmmu4K", "AdrenoPM4", "AdrenoMetal"]
 
 [kernel]
 defconfig = "wuji_ipados27_defconfig"
