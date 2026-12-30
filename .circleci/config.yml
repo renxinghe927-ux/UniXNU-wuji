@@ -44,7 +44,22 @@ jobs:
           command: |
             set -euo pipefail
             brew install llvm lld mtools dtc unifdef gh cmake ninja
-            brew install blacktop/tap/ipsw || echo "ipsw CLI 安装失败，后续按需再看"
+            # ipsw CLI：解密 IPSW 里的 AEA 组件必需；brew tap 常因网络失败，故带直下二进制的兜底
+            brew tap blacktop/tap >/dev/null 2>&1 || true
+            if ! command -v ipsw >/dev/null 2>&1; then
+              brew install blacktop/tap/ipsw >/dev/null 2>&1 || true
+            fi
+            if ! command -v ipsw >/dev/null 2>&1; then
+              mkdir -p "$HOME/tools/ipsw"
+              url=$(curl -fsSL https://api.github.com/repos/blacktop/ipsw/releases/latest \
+                | python3 -c 'import json,sys;print(next(a["browser_download_url"] for a in json.load(sys.stdin)["assets"] if "darwin_arm64" in a["name"] and a["name"].endswith(".tar.gz")))')
+              echo "ipsw 直下: $url"
+              curl -fsSL "$url" | tar -xz -C "$HOME/tools/ipsw"
+              echo "export PATH=$HOME/tools/ipsw:\$PATH" >> "$BASH_ENV"
+              export PATH="$HOME/tools/ipsw:$PATH"
+            fi
+            command -v ipsw || { echo "ipsw CLI 仍缺失，中止（否则会白下 8GB IPSW）"; exit 1; }
+            ipsw version || ipsw --version || true
             echo "export PATH=$(brew --prefix unifdef)/bin:\$PATH" >> "$BASH_ENV"
             # brew 的 lld 在 macOS 上只装 ld64.lld，补一个 ld.lld 名字，方便 docs/脚本按名字探测
             lldbin="$(brew --prefix lld)/bin"
