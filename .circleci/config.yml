@@ -273,6 +273,8 @@ workflows:
   kernel:
     jobs:
       - build-kernel:
+          # Context 里放 ARTIFACTS_TOKEN / UNIXNU_UNIQUE_CHIP_ID（组织级，免得占项目变量额度）
+          context: wuji-secrets
           filters:
             branches:
               only:
