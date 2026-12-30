@@ -167,6 +167,9 @@ jobs:
                     continue
                 body = re.sub("(?m)^build = \\[.*?\\]$", "build = []", body, count=1)
                 body = re.sub("(?m)^outputs = \\[.*?\\]$", "outputs = []", body, count=1)
+            # Sm8550Platform 是 sheng(SM8550) 布局的 GPU platform kit，wuji(SM8850) 不用它：
+            # 它的 source_files(ShengGmu.c 等) 在这个仓里不存在，会触发 kernel preflight 缺件。
+                body = re.sub("(?m)^dependencies = \\[.*?\\]$", "dependencies = [\"AdrenoPM4\"]", body, count=1)
                 parts[i] = head + sep + body
                 hit += 1
             open(path, "w").write("\n[[component]]\n".join(parts))
@@ -350,6 +353,9 @@ jobs:
                     continue
                 body = re.sub("(?m)^build = \\[.*?\\]$", "build = []", body, count=1)
                 body = re.sub("(?m)^outputs = \\[.*?\\]$", "outputs = []", body, count=1)
+            # Sm8550Platform 是 sheng(SM8550) 布局的 GPU platform kit，wuji(SM8850) 不用它：
+            # 它的 source_files(ShengGmu.c 等) 在这个仓里不存在，会触发 kernel preflight 缺件。
+                body = re.sub("(?m)^dependencies = \\[.*?\\]$", "dependencies = [\"AdrenoPM4\"]", body, count=1)
                 parts[i] = head + sep + body
                 hit += 1
             open(path, "w").write("\n[[component]]\n".join(parts))
