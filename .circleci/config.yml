@@ -1,0 +1,279 @@
+version: 2.1
+
+# CircleCI 版 Wuji iPadOS 27 内核构建（Xcode 26.6 / Apple Silicon m4pro.medium）
+# 与 .github/workflows/build-ipados27.yml 的 kernel 环节一一对应。
+# 需要的环境变量（Project Settings -> Environment Variables）：
+#   ARTIFACTS_TOKEN        renxinghe927-ux 的 classic token（同时用于 clone 与 API）
+#   UNIXNU_UNIQUE_CHIP_ID  16 hex，值在仓库外 .chip_id，仅用于日志脱敏
+
+jobs:
+  build-kernel:
+    macos:
+      xcode: 26.6
+    resource_class: m4pro.medium
+    working_directory: ~/wuji
+    environment:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      GH_OWNER: renxinghe927-ux
+      DEFCONFIG: wuji_ipados27_defconfig
+      UNIXNU_REV: 0ae5817064e64896e2bdb1b73ec5bbce6d7d68ff
+      PUBLISH_TAG: kernel-ios27-v1
+    steps:
+      - run:
+          name: Checkout device repo (ipados27)
+          command: |
+            set -euo pipefail
+            [ -n "${ARTIFACTS_TOKEN:-}" ] || { echo "ARTIFACTS_TOKEN 未配置"; exit 1; }
+            git clone --depth=1 -b ipados27 \
+              "https://x-access-token:${ARTIFACTS_TOKEN}@github.com/${GH_OWNER}/UniXNU-wuji.git" device
+
+      - run:
+          name: Checkout upstream UniXNU (0ae5817)
+          command: |
+            set -euo pipefail
+            git init -q UniXNU
+            git -C UniXNU remote add origin https://github.com/UniXNU/UniXNU.git
+            git -C UniXNU fetch -q --depth=1 origin "$UNIXNU_REV"
+            git -C UniXNU checkout -q --detach FETCH_HEAD
+            git -C UniXNU submodule update -q --init --depth=1
+
+      - run:
+          name: Install host tools
+          no_output_timeout: 25m
+          command: |
+            set -euo pipefail
+            brew install llvm lld mtools dtc unifdef gh
+            echo "export PATH=$(brew --prefix unifdef)/bin:\$PATH" >> "$BASH_ENV"
+
+      - run:
+          name: Report runner toolchain
+          command: |
+            set -euo pipefail
+            sw_vers
+            uname -m
+            xcodebuild -version
+            xcrun --sdk iphoneos --show-sdk-version
+            xcrun --sdk iphoneos --find mig
+            clang --version | head -n 1
+            "$(brew --prefix llvm)/bin/clang" --version | head -n 1
+            python3 --version
+            missing=0
+            for tool in git make clang cmake ninja unifdef ld.lld mformat mcopy dtc xcodebuild gh; do
+              p=$(command -v "$tool" || true)
+              printf '%-10s %s\n' "$tool" "${p:-MISSING}"
+              [ -n "$p" ] || missing=1
+            done
+            df -h .
+            exit "$missing"
+
+      # 非阻断探针：内核在 __ARM_ARCH_8_2__ 未定义时于 os_atomic_rmw_loop() 硬断言
+      - run:
+          name: Diagnose arm64 target ISA macros (non-blocking)
+          command: |
+            set -uo pipefail
+            SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+            echo "SDK=$SDK"
+            echo "clang: $(clang --version | head -n 1)"
+            probe() {
+              echo "===== $* ====="
+              clang "$@" -isysroot "$SDK" -dM -E -x c /dev/null 2>&1 \
+                | grep -E '__ARM_ARCH|__ARM_FEATURE_ATOMICS|__ARM_FEATURE_LSE|__ARM_FEATURE_PAC' \
+                | sort || true
+            }
+            probe -arch arm64
+            probe -arch arm64e
+            probe -arch arm64e -mkernel
+            probe -arch arm64 -march=armv8.2-a
+            probe -arch arm64e -march=armv8.2-a
+            echo "DIAG-OK"
+
+      - run:
+          name: Stage GPU firmware from private artifacts repo
+          command: |
+            set -euo pipefail
+            api="https://api.github.com/repos/${GH_OWNER}/UniXNU-wuji-artifacts"
+            priv=$(curl -fsSL -H "Authorization: Bearer ${ARTIFACTS_TOKEN}" "$api" \
+                   | python3 -c 'import json,sys; print(json.load(sys.stdin).get("private"))')
+            [ "$priv" = "True" ] || { echo "目标 artifacts 仓库不是 private"; exit 1; }
+            mkdir -p device/.cache/firmware/wuji-gpu
+            for f in gen80200_aqe.fw gen80200_gmu.bin gen80200_sqe.fw gen80200_zap.mbn; do
+              curl -fsSL -H "Authorization: Bearer ${ARTIFACTS_TOKEN}" \
+                -H "Accept: application/vnd.github.raw" "$api/contents/gpu-fw/$f" \
+                -o "device/.cache/firmware/wuji-gpu/$f"
+            done
+            ls -lh device/.cache/firmware/wuji-gpu
+
+      - run:
+          name: Configure and inspect plan
+          command: |
+            set -euo pipefail
+            cd UniXNU
+            defcfg="../device/configs/${DEFCONFIG}"
+            if ! grep -q "^CONFIG_XNU_OWNER_DATA_VOLUME_UUID=" "$defcfg"; then
+              printf '\nCONFIG_XNU_OWNER_DATA_VOLUME_UUID="00000000-0000-0000-0000-000000000000"\n' >> "$defcfg"
+            fi
+            ./unixnu defconfig "$DEFCONFIG" -D ../device
+            ./unixnu status --json -D ../device | tee ../status-ipados27.json
+
+      - run:
+          name: Sanitize unsupported clang warning flags (Xcode shim)
+          command: |
+            set -euo pipefail
+            cd UniXNU
+            SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+            python3 - "$SDK" <<'PY'
+            import re, subprocess, sys
+            from pathlib import Path
+
+            sdk = sys.argv[1]
+            token_re = re.compile(r'-Wno-[A-Za-z0-9-]+')
+            files = [p for p in Path('.').rglob('*')
+                     if p.is_file() and p.suffix in ('.py', '.sh') and '.git/' not in p.as_posix()]
+            cand = set()
+            for p in files:
+                try:
+                    cand.update(token_re.findall(p.read_text(errors='ignore')))
+                except OSError:
+                    pass
+
+            dropped = []
+            for tok in sorted(cand):
+                r = subprocess.run(
+                    ['clang', '-arch', 'arm64e', '-isysroot', sdk, '-Werror', tok,
+                     '-dM', '-E', '-x', 'c', '/dev/null'],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if r.returncode != 0:
+                    dropped.append(tok)
+
+            print(f'probed {len(cand)} warning flags; rejected by this clang: {dropped}')
+            if not dropped:
+                sys.exit(0)
+
+            pats = {tok: re.compile(r'\s*' + re.escape(tok) + r'(?![A-Za-z0-9-])') for tok in dropped}
+            for p in files:
+                try:
+                    text = p.read_text()
+                except OSError:
+                    continue
+                new = text
+                for pat in pats.values():
+                    new = pat.sub('', new)
+                if new != text:
+                    p.write_text(new)
+                    print(f'patched {p}')
+            PY
+
+      - run:
+          name: Build kernel
+          no_output_timeout: 45m
+          command: |
+            set -euo pipefail
+            cd UniXNU
+            SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+            std="-Wno-reserved-identifier -Wno-pre-c11-compat -Wno-missing-designated-field-initializers -Wno-suggest-override -Wno-unnecessary-virtual-specifier -Wno-suggest-destructor-override -Wno-ms-bitfield-padding"
+            if clang -arch arm64e -isysroot "$SDK" -dM -E -x c /dev/null 2>/dev/null | grep -q '__ARM_ARCH_8_2__'; then
+              echo "toolchain defines __ARM_ARCH_8_2__; no shim needed"
+            else
+              echo "toolchain lacks __ARM_ARCH_8_2__; injecting -D__ARM_ARCH_8_2__=1"
+              export XNU_EXTRA_CFLAGS="$std -D__ARM_ARCH_8_2__=1"
+            fi
+            ./unixnu build kernel -D ../device
+
+      - run:
+          name: Publish kernel to private artifacts Release
+          when: on_success
+          command: |
+            set -euo pipefail
+            export GH_TOKEN="$ARTIFACTS_TOKEN"
+            api="https://api.github.com/repos/${GH_OWNER}/UniXNU-wuji-artifacts"
+            priv=$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" "$api" \
+                   | python3 -c 'import json,sys; print(json.load(sys.stdin).get("private"))')
+            [ "$priv" = "True" ] || { echo "拒绝发布到非 private 仓库"; exit 1; }
+            kdir=$(dirname "$(find UniXNU/out -name kernel.macho | head -n 1)")
+            [ -f "$kdir/kernel.macho" ] || { echo "kernel.macho 缺失"; exit 1; }
+            rep=$(find UniXNU/out -path "*/native-legacy-display/build-report.json" | head -n 1)
+            [ -f "$rep" ] || { echo "build-report.json 缺失"; exit 1; }
+            python3 - "$rep" <<'PYCHK'
+            import json, sys
+            d = json.loads(open(sys.argv[1]).read())
+            print("display build-report:", sys.argv[1], "gpu_fw_embedded =", d.get("gpu_fw_embedded"))
+            assert d.get("gpu_fw_embedded") is True, "GPU FW not embedded!"
+            PYCHK
+            stage=$(mktemp -d)
+            cp "$kdir/kernel.macho" "$stage/kernel.macho"
+            if [ -f "$kdir/kernel.json" ]; then
+              cp "$kdir/kernel.json" "$stage/kernel.json"
+            elif [ -f "$kdir/kernel.macho.json" ]; then
+              cp "$kdir/kernel.macho.json" "$stage/kernel.json"
+            fi
+            cp "$rep" "$stage/display-build-report.json"
+            (cd "$stage" && shasum -a 256 * > SHA256SUMS)
+            cat "$stage/SHA256SUMS"
+            zipname="wuji-ipados27-kernel-${PUBLISH_TAG}.zip"
+            (cd "$stage" && zip -q -1 "$HOME/${zipname}" *)
+            dev_sha=$(git -C device rev-parse --short HEAD)
+            NOTES="Kernel build ${PUBLISH_TAG} (UniXNU-wuji ${dev_sha}, UniXNU ${UNIXNU_REV}), CircleCI Xcode 26.6, GPU FW embedded."
+            if gh release view "$PUBLISH_TAG" --repo "${GH_OWNER}/UniXNU-wuji-artifacts" >/dev/null 2>&1; then
+              gh release upload "$PUBLISH_TAG" "$HOME/${zipname}" --repo "${GH_OWNER}/UniXNU-wuji-artifacts" --clobber
+            else
+              gh release create "$PUBLISH_TAG" "$HOME/${zipname}" --repo "${GH_OWNER}/UniXNU-wuji-artifacts" --title "$PUBLISH_TAG" --notes "$NOTES"
+            fi
+            rm -rf "$stage" "$HOME/${zipname}"
+
+      - run:
+          name: Collect sanitized text logs
+          when: always
+          command: |
+            set -euo pipefail
+            python3 - <<'PY'
+            import os, re, shutil
+            from pathlib import Path
+            target = Path('public-logs')
+            shutil.rmtree(target, ignore_errors=True)
+            target.mkdir(parents=True)
+            secret = os.environ.get('UNIXNU_UNIQUE_CHIP_ID', '')
+            count = 0
+            root_p = Path('UniXNU/out')
+            if root_p.is_dir():
+                for path in sorted(root_p.rglob('*.log')):
+                    data = path.read_bytes()
+                    if b'\0' in data:
+                        continue
+                    text = data.decode('utf-8', 'replace')
+                    if secret:
+                        text = text.replace(secret, '***')
+                    text = re.sub(r'https?://[^\s"\']*[?&](?:token|sig|signature|key|X-Amz-Signature)=[^\s"\']*', '***', text, flags=re.I)
+                    out_name = str(path.relative_to(root_p)).replace('/', '__')
+                    (target / out_name).write_text(text)
+                    count += 1
+            if Path('status-ipados27.json').is_file():
+                shutil.copy2('status-ipados27.json', target / 'status-ipados27.json')
+            for pat in ('userdata-root.json', 'kernel.macho.json', 'kernel.failed.json', 'build-report.json'):
+                for p in Path('UniXNU/out').rglob(pat):
+                    out_name = str(p.relative_to(Path('UniXNU/out'))).replace('/', '__')
+                    shutil.copy2(p, target / out_name)
+            print(f'{count} text logs staged')
+            PY
+
+      - store_artifacts:
+          path: public-logs
+          destination: wuji-ipados27-logs
+
+      - run:
+          name: Remove proprietary inputs
+          when: always
+          command: |
+            rm -rf UniXNU/out/ipsw UniXNU/out/feeds device/.cache/firmware \
+              UniXNU/out/*/tree/.cache/firmware UniXNU/out/*/*/*/tree/.cache/firmware \
+              UniXNU/out/*/*/*/kernel/kernel.macho || true
+
+workflows:
+  version: 2
+  kernel:
+    jobs:
+      - build-kernel:
+          filters:
+            branches:
+              only:
+                - ipados27
