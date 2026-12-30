@@ -286,23 +286,25 @@ jobs:
             echo "FD ok: $size bytes $got"
 
       - run:
-          name: Pin AdrenoMetal submodule to the patch-carrying commit
+          name: Detach AdrenoMetal from the submodule and pin the patch-carrying commit
           command: |
             set -euo pipefail
             [ -d UniXNU ] || { echo "UniXNU checkout missing"; exit 1; }
             SHA=401a23fe907da922bbab72b0ffb5d1fbb497e7f3
             cd UniXNU
-            # drivers/AdrenoMetal 是 core 仓的 submodule，更新时会被拽回 bfb49d4e（无 bridge/patches），
-            # 所以要在本地把 gitlink 改成带 15 个补丁的提交，submodule update 才会原地不动。
-            git submodule update --init drivers/AdrenoMetal
-            git -C drivers/AdrenoMetal fetch -q origin "$SHA"
+            # drivers/AdrenoMetal 是 core 仓 submodule，update_submodules() 每次都把它拽回 bfb49d4e（0 补丁）。
+            # 这里直接把它从 .gitmodules 与索引里摘掉，改成普通目录的 401a23fe 检出，submodule 机制就碰不到它。
+            git config -f .gitmodules --remove-section 'submodule.drivers/AdrenoMetal' || true
+            git update-index --force-remove drivers/AdrenoMetal 2>/dev/null || true
+            rm -rf drivers/AdrenoMetal
+            git clone -q https://github.com/UniXNU/AdrenoMetal.git drivers/AdrenoMetal
             git -C drivers/AdrenoMetal checkout -q "$SHA"
-            git update-index --cacheinfo 160000,"$SHA",drivers/AdrenoMetal
-            git -c user.name=ci -c user.email=ci@localhost commit -q -m "ci: AdrenoMetal pin carries bridge/patches"
-            git submodule status drivers/AdrenoMetal
+            echo "HEAD: $(git -C drivers/AdrenoMetal rev-parse --short HEAD)"
             echo "patches: $(ls drivers/AdrenoMetal/bridge/patches | wc -l | tr -d ' ')"
+            ls drivers/AdrenoMetal/bridge/patches/0001-runtime-phase1-observation.patch
+            grep -c 'drivers/AdrenoMetal' .gitmodules || echo ".gitmodules: entry removed"
             sed -i.bak 's/bfb49d4e7230e03898a51dea0d51c2ba79e69645/401a23fe907da922bbab72b0ffb5d1fbb497e7f3/' components.toml 2>/dev/null || true
-            grep -n '401a23fe907da922bbab72b0ffb5d1fbb497e7f3' components.toml | head -3 || true
+            grep -n 'revision = "401a23fe907da922bbab72b0ffb5d1fbb497e7f3"' components.toml | head -2 || true
 
       - run:
           name: Check free disk before IPSW work
@@ -330,7 +332,21 @@ jobs:
             SDKROOT=$(xcrun --sdk iphoneos --show-sdk-path)
             sudo -E env "PATH=$PATH" "HOME=$HOME" "RUSTUP_HOME=$HOME/.rustup" "CARGO_HOME=$HOME/.cargo" \
               "SDKROOT=$SDKROOT" "UNIXNU_UNIQUE_CHIP_ID=${UNIXNU_UNIQUE_CHIP_ID}" \
-              ./unixnu build kernel userdata payload -D ../device --init-data
+              set +e
+            ./unixnu build kernel userdata payload -D ../device --init-data
+            rc=$?
+            if [ $rc -ne 0 ]; then
+              echo "=== post-failure AdrenoMetal state ==="
+              ls -ld UniXNU/drivers/AdrenoMetal || true
+              git -C UniXNU/drivers/AdrenoMetal rev-parse HEAD 2>&1 || true
+              ls UniXNU/drivers/AdrenoMetal/bridge 2>&1 || true
+              ls UniXNU/drivers/AdrenoMetal/bridge/patches 2>&1 | head -5 || true
+              grep -c 'drivers/AdrenoMetal' UniXNU/.gitmodules 2>&1 || true
+              TREE=UniXNU/out/wuji/ipados-27.0.1-24A446/wuji_ipados27/tree
+              ls -ld "$TREE/drivers/AdrenoMetal" 2>&1 || true
+              ls "$TREE/drivers/AdrenoMetal/bridge" 2>&1 || true
+            fi
+            exit $rc
 
       - run:
           name: Locate build outputs
