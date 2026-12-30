@@ -1,5 +1,8 @@
 # Resolved git sources, written by "unixnu fetch". Local sources are never recorded.
 
+[source."AdrenoMetal"]
+commit = "401a23fe907da922bbab72b0ffb5d1fbb497e7f3"
+
 [source."AvailabilityVersions"]
 commit = "149b1777f3e8c2133042d8e188f72e3adf6a7110"
 
