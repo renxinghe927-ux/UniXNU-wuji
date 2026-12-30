@@ -25,10 +25,15 @@ on:
         required: false
         default: ''
         type: string
+      runner:
+        description: 'Runner label override (macos-26 | macos-15)'
+        required: false
+        default: 'macos-26'
+        type: string
 
 jobs:
   build-gpu-addon:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 90
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
