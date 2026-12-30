@@ -57,6 +57,20 @@ jobs:
             fi
             command -v ipsw || { echo "ipsw CLI 仍缺失，中止（否则会白下 8GB IPSW）"; exit 1; }
             ipsw version 2>/dev/null || ipsw -v 2>/dev/null || true
+
+            # Rust：build-adreno-metal-bridge.py 需要 cargo +1.98.0 与 rust-src（arm64e 没有预编译 std）
+            if ! "$HOME/.cargo/bin/cargo" +1.98.0 --version >/dev/null 2>&1; then
+              curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+                | sh -s -- -y --no-modify-path --profile minimal --default-toolchain 1.98.0
+              "$HOME/.cargo/bin/rustup" component add rust-src --toolchain 1.98.0 || true
+            fi
+            echo "export PATH=$HOME/.cargo/bin:\$PATH" >> "$BASH_ENV"
+            export PATH="$HOME/.cargo/bin:$PATH"
+            echo "export RUSTUP_HOME=$HOME/.rustup" >> "$BASH_ENV"
+            echo "export CARGO_HOME=$HOME/.cargo" >> "$BASH_ENV"
+            cargo +1.98.0 --version || { echo "Rust 1.98.0 缺失"; exit 1; }
+            rustup component list --toolchain 1.98.0 2>/dev/null | grep -q 'rust-src (installed)' \
+              || { "$HOME/.cargo/bin/rustup" component add rust-src --toolchain 1.98.0 || true; }
             echo "export PATH=$(brew --prefix unifdef)/bin:\$PATH" >> "$BASH_ENV"
             # brew 的 lld 在 macOS 上只装 ld64.lld，补一个 ld.lld 名字，方便 docs/脚本按名字探测
             lldbin="$(brew --prefix lld)/bin"
@@ -307,7 +321,9 @@ jobs:
               echo "toolchain lacks __ARM_ARCH_8_2__; injecting -D__ARM_ARCH_8_2__=1"
               export XNU_EXTRA_CFLAGS="$std -D__ARM_ARCH_8_2__=1"
             fi
-            sudo -E env "PATH=$PATH" "UNIXNU_UNIQUE_CHIP_ID=${UNIXNU_UNIQUE_CHIP_ID}" \
+            SDKROOT=$(xcrun --sdk iphoneos --show-sdk-path)
+            sudo -E env "PATH=$PATH" "HOME=$HOME" "RUSTUP_HOME=$HOME/.rustup" "CARGO_HOME=$HOME/.cargo" \
+              "SDKROOT=$SDKROOT" "UNIXNU_UNIQUE_CHIP_ID=${UNIXNU_UNIQUE_CHIP_ID}" \
               ./unixnu build kernel userdata payload -D ../device --init-data
 
       - run:
