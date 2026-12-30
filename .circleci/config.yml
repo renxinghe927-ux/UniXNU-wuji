@@ -330,11 +330,13 @@ jobs:
               export XNU_EXTRA_CFLAGS="$std -D__ARM_ARCH_8_2__=1"
             fi
             SDKROOT=$(xcrun --sdk iphoneos --show-sdk-path)
+            # set +e 必须单独成行：上一版把它接在 env 的参数后面，env 就把它当命令执行了（exit 127）
+            set +e
             sudo -E env "PATH=$PATH" "HOME=$HOME" "RUSTUP_HOME=$HOME/.rustup" "CARGO_HOME=$HOME/.cargo" \
-              "SDKROOT=$SDKROOT" "UNIXNU_UNIQUE_CHIP_ID=${UNIXNU_UNIQUE_CHIP_ID}" \
-              set +e
-            ./unixnu build kernel userdata payload -D ../device --init-data
+              "SDKROOT=$SDKROOT" "UNIXNU_UNIQUE_CHIP_ID=${UNIXNU_UNIQUE_CHIP_ID:-}" \
+              ./unixnu build kernel userdata payload -D ../device --init-data
             rc=$?
+            set -e
             if [ $rc -ne 0 ]; then
               echo "=== post-failure AdrenoMetal state ==="
               ls -ld UniXNU/drivers/AdrenoMetal || true
