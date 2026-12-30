@@ -36,7 +36,7 @@ on:
         type: boolean
         default: false
       publish_private_tag:
-        description: "Optional tag to publish kernel.macho to PRIVATE 1801662994-lang/UniXNU-wuji-artifacts Release (empty = logs only)"
+        description: "Optional tag to publish kernel.macho to PRIVATE renxinghe927-ux/UniXNU-wuji-artifacts Release (empty = logs only)"
         required: false
         default: ""
 
@@ -125,11 +125,11 @@ jobs:
         run: |
           set -euo pipefail
           [ -n "${GH_TOKEN:-}" ] || { echo "::error::ARTIFACTS_TOKEN secret is not configured"; exit 1; }
-          vis=$(gh api repos/1801662994-lang/UniXNU-wuji-artifacts --jq .private)
+          vis=$(gh api repos/renxinghe927-ux/UniXNU-wuji-artifacts --jq .private)
           [ "$vis" = "true" ] || { echo "::error::Target artifacts repo is NOT private!"; exit 1; }
           mkdir -p "$UNIXNU_DEVICE/.cache/firmware/wuji-gpu"
           for f in gen80200_aqe.fw gen80200_gmu.bin gen80200_sqe.fw gen80200_zap.mbn; do
-            gh api "repos/1801662994-lang/UniXNU-wuji-artifacts/contents/gpu-fw/$f" -H "Accept: application/vnd.github.raw" > "$UNIXNU_DEVICE/.cache/firmware/wuji-gpu/$f"
+            gh api "repos/renxinghe927-ux/UniXNU-wuji-artifacts/contents/gpu-fw/$f" -H "Accept: application/vnd.github.raw" > "$UNIXNU_DEVICE/.cache/firmware/wuji-gpu/$f"
           done
           ls -lh "$UNIXNU_DEVICE/.cache/firmware/wuji-gpu"
 
@@ -156,14 +156,14 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: ./unixnu build kernel -D "$UNIXNU_DEVICE"
 
-      - name: Publish kernel to private 1801662994-lang/UniXNU-wuji-artifacts Release
+      - name: Publish kernel to private renxinghe927-ux/UniXNU-wuji-artifacts Release
         if: inputs.publish_private_tag != ''
         env:
           GH_TOKEN: ${{ secrets.ARTIFACTS_TOKEN }}
           TAG: ${{ inputs.publish_private_tag }}
         run: |
           set -euo pipefail
-          vis=$(gh api repos/1801662994-lang/UniXNU-wuji-artifacts --jq .private)
+          vis=$(gh api repos/renxinghe927-ux/UniXNU-wuji-artifacts --jq .private)
           [ "$vis" = "true" ] || { echo "::error::Refusing to publish to non-private repo!"; exit 1; }
           kdir=$(dirname "$(find UniXNU/out -name kernel.macho | head -n 1)")
           [ -f "$kdir/kernel.macho" ] || { echo "::error::kernel.macho missing"; exit 1; }
@@ -190,10 +190,10 @@ jobs:
           (cd "$stage" && zip -q -1 "$RUNNER_TEMP/$zipname" *)
           dev_sha=$(git -C device rev-parse --short HEAD)
           notes="Kernel build ${TAG} (K1ym/UniXNU-wuji ${dev_sha}, UniXNU ${{ inputs.unixnu_rev }}). Built on macos-26 Xcode ${{ inputs.xcode }} with embedded Adreno 840v2 GPU firmware."
-          if gh release view "$TAG" --repo 1801662994-lang/UniXNU-wuji-artifacts >/dev/null 2>&1; then
-            gh release upload "$TAG" "$RUNNER_TEMP/$zipname" --repo 1801662994-lang/UniXNU-wuji-artifacts --clobber
+          if gh release view "$TAG" --repo renxinghe927-ux/UniXNU-wuji-artifacts >/dev/null 2>&1; then
+            gh release upload "$TAG" "$RUNNER_TEMP/$zipname" --repo renxinghe927-ux/UniXNU-wuji-artifacts --clobber
           else
-            gh release create "$TAG" "$RUNNER_TEMP/$zipname" --repo 1801662994-lang/UniXNU-wuji-artifacts --title "$TAG" --notes "$notes"
+            gh release create "$TAG" "$RUNNER_TEMP/$zipname" --repo renxinghe927-ux/UniXNU-wuji-artifacts --title "$TAG" --notes "$notes"
           fi
           rm -rf "$stage" "$RUNNER_TEMP/$zipname"
 
