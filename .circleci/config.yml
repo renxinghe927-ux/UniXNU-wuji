@@ -147,6 +147,31 @@ jobs:
           command: |
             set -euo pipefail
             cd UniXNU
+
+            # board.toml 的 include 里有 AdrenoMetal，而它 depends on Adreno740（build_stage=kernel，
+            # build = build-arm-driver.py）。kernel.archive_plan() 把所有"已选 + kernel 阶段有 build"的组件
+            # 放进 required，而 board 的 archives 没有 component:Adreno740 —— 内核阶段（本 job 的第 9 步，
+            # 早于下面的 Detach 步骤）就会直接报 "[kernel] archives needs component entries for: Adreno740"。
+            # wuji 图形走 GOP / offline IAB，不用 NativeAdreno 内核驱动，所以这里清空 Adreno740 的 build/outputs：
+            # 目录仍会被检出并链接进 tree，供 build-adreno-metal-plugin.py 的 -I drivers/Adreno740 用头文件，
+            # 但内核不再要求它的归档，产物与之前跑通的内核保持一致。必须放在 defconfig/status 之前。
+            python3 -c '
+            import re
+            path = "components.toml"
+            text = open(path).read()
+            parts = text.split("\n[[component]]\n")
+            hit = 0
+            for i, seg in enumerate(parts):
+                head, sep, body = seg.partition("\n")
+                if head.strip() != "id = \"Adreno740\"":
+                    continue
+                body = re.sub("(?m)^build = \\[.*?\\]$", "build = []", body, count=1)
+                body = re.sub("(?m)^outputs = \\[.*?\\]$", "outputs = []", body, count=1)
+                parts[i] = head + sep + body
+                hit += 1
+            open(path, "w").write("\n[[component]]\n".join(parts))
+            print("Adreno740 neutralized:", hit)
+            '
             defcfg="../device/configs/${DEFCONFIG}"
             if ! grep -q "^CONFIG_XNU_OWNER_DATA_VOLUME_UUID=" "$defcfg"; then
               printf '\nCONFIG_XNU_OWNER_DATA_VOLUME_UUID="00000000-0000-0000-0000-000000000000"\n' >> "$defcfg"
