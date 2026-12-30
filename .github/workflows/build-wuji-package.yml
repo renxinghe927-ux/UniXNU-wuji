@@ -7,6 +7,9 @@ name: Build Wuji iPadOS 27 images (firmware + kernel + payload + pe)
 on:
   workflow_dispatch:
     inputs:
+      runner:
+        description: "Runner label (macos-26 | macos-15)"
+        default: "macos-26"
       os:
         description: "OS profile"
         default: "27"
