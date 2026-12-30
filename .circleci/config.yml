@@ -1,7 +1,7 @@
 version: 2.1
 
-# CircleCI 版 Wuji iPadOS 27 内核构建（Xcode 26.6 / Apple Silicon m4pro.medium）
-# 与 .github/workflows/build-ipados27.yml 的 kernel 环节一一对应。
+# CircleCI 版 Wuji iPadOS 27 全链构建（Xcode 26.6 / Apple Silicon m4pro.medium）
+# kernel -> Data seed + payload(IPSW runtime) -> boot.img(pe)；与 GHA 工作流等价但用预置 FD。
 # 需要的环境变量（Project Settings -> Environment Variables）：
 #   ARTIFACTS_TOKEN        renxinghe927-ux 的 classic token（同时用于 clone 与 API）
 #   UNIXNU_UNIQUE_CHIP_ID  16 hex，值在仓库外 .chip_id，仅用于日志脱敏
@@ -44,6 +44,7 @@ jobs:
           command: |
             set -euo pipefail
             brew install llvm lld mtools dtc unifdef gh cmake ninja
+            brew install blacktop/tap/ipsw || echo "ipsw CLI 安装失败，后续按需再看"
             echo "export PATH=$(brew --prefix unifdef)/bin:\$PATH" >> "$BASH_ENV"
             # brew 的 lld 在 macOS 上只装 ld64.lld，补一个 ld.lld 名字，方便 docs/脚本按名字探测
             lldbin="$(brew --prefix lld)/bin"
@@ -229,6 +230,107 @@ jobs:
               gh release upload "$PUBLISH_TAG" "$HOME/${zipname}" --repo "${GH_OWNER}/UniXNU-wuji-artifacts" --clobber
             else
               gh release create "$PUBLISH_TAG" "$HOME/${zipname}" --repo "${GH_OWNER}/UniXNU-wuji-artifacts" --title "$PUBLISH_TAG" --notes "$NOTES"
+            fi
+            rm -rf "$stage" "$HOME/${zipname}"
+
+      - run:
+          name: Checkout uefi (Mu-Silicium) for BootShim
+          command: |
+            set -euo pipefail
+            if [ ! -d uefi ]; then
+              git clone --depth=1 -b wuji \
+                "https://x-access-token:${ARTIFACTS_TOKEN}@github.com/${GH_OWNER}/uefi-wuji.git" uefi
+            fi
+            ls -l uefi/BootShim/BootShim.S uefi/Resources/Configs/wuji.toml uefi/Resources/Scripts/mkbootimg.py
+
+      - run:
+          name: Fetch prebuilt UEFI firmware volume
+          command: |
+            set -euo pipefail
+            api="https://api.github.com/repos/${GH_OWNER}/UniXNU-wuji-artifacts"
+            mkdir -p fd
+            curl -fsSL -H "Authorization: Bearer ${ARTIFACTS_TOKEN}" \
+              -H "Accept: application/vnd.github.raw" \
+              "$api/contents/uefi/SILICIUM_UEFI.fd" -o fd/SILICIUM_UEFI.fd
+            size=$(wc -c < fd/SILICIUM_UEFI.fd)
+            [ "$size" -eq 3145728 ] || { echo "FD 大小异常: $size"; exit 1; }
+            got=$(shasum -a 256 fd/SILICIUM_UEFI.fd | awk '{print $1}')
+            want=974cc52106f43c528751af2bd81bab923953f40a4b884f8a87a0747427d7c8bb
+            [ "$got" = "$want" ] || { echo "FD sha256 不符: $got"; exit 1; }
+            echo "FD ok: $size bytes $got"
+
+      - run:
+          name: Check free disk before IPSW work
+          command: |
+            set -euo pipefail
+            df -h .
+            avail=$(df -g . | awk 'NR==2 {print $4}')
+            echo "free GiB: $avail"
+            [ "$avail" -ge 55 ] || { echo "磁盘不足 55 GiB，中止以免中途写满"; exit 1; }
+
+      - run:
+          name: Build kernel + Data seed + payload (IPSW runtime)
+          no_output_timeout: 60m
+          command: |
+            set -euo pipefail
+            cd UniXNU
+            SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+            std="-Wno-reserved-identifier -Wno-pre-c11-compat -Wno-missing-designated-field-initializers -Wno-suggest-override -Wno-unnecessary-virtual-specifier -Wno-suggest-destructor-override -Wno-ms-bitfield-padding"
+            if clang -arch arm64e -isysroot "$SDK" -dM -E -x c /dev/null 2>/dev/null | grep -q '__ARM_ARCH_8_2__'; then
+              echo "toolchain defines __ARM_ARCH_8_2__; no shim needed"
+            else
+              echo "toolchain lacks __ARM_ARCH_8_2__; injecting -D__ARM_ARCH_8_2__=1"
+              export XNU_EXTRA_CFLAGS="$std -D__ARM_ARCH_8_2__=1"
+            fi
+            sudo -E env "PATH=$PATH" "UNIXNU_UNIQUE_CHIP_ID=${UNIXNU_UNIQUE_CHIP_ID}" \
+              ./unixnu build kernel userdata payload -D ../device --init-data
+
+      - run:
+          name: Locate build outputs
+          command: |
+            set -euo pipefail
+            find UniXNU/out -maxdepth 6 \( -name '*.img' -o -name 'data.dbr' -o -name 'generated.json' -o -name 'kernel.macho' \) -print0 \
+              | xargs -0 ls -lh
+
+      - run:
+          name: Pack boot image (fastboot boot only)
+          no_output_timeout: 25m
+          command: |
+            set -euo pipefail
+            export PATH="$(brew --prefix llvm)/bin:$PATH"
+            cd UniXNU
+            mkdir -p ../pe_out
+            ./unixnu bootimg -D ../device --uefi ../uefi --fd ../fd/SILICIUM_UEFI.fd \
+              -o ../pe_out/wuji-ipados27-boot-pe-v1.img
+            ls -lh ../pe_out/
+
+      - run:
+          name: Publish pe image to private Release
+          command: |
+            set -euo pipefail
+            export GH_TOKEN="$ARTIFACTS_TOKEN"
+            api="https://api.github.com/repos/${GH_OWNER}/UniXNU-wuji-artifacts"
+            priv=$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" "$api" \
+                   | python3 -c 'import json,sys; print(json.load(sys.stdin).get("private"))')
+            [ "$priv" = "True" ] || { echo "拒绝发布到非 private 仓库"; exit 1; }
+            [ -f pe_out/wuji-ipados27-boot-pe-v1.img ] || { echo "boot.img 缺失"; exit 1; }
+            stage=$(mktemp -d)
+            cp pe_out/wuji-ipados27-boot-pe-v1.img "$stage/"
+            pimg=$(find UniXNU/out -name payload.img | head -n 1 || true)
+            pjson=$(find UniXNU/out -name payload.json | head -n 1 || true)
+            kinfo=$(find UniXNU/out -name kernel.json -o -name kernel.macho.json | head -n 1 || true)
+            [ -n "$pimg" ] && cp "$pimg" "$stage/payload.img" || echo "payload.img 未找到（boot.img 已内含 payload）"
+            [ -n "$pjson" ] && cp "$pjson" "$stage/payload.json" || true
+            [ -n "$kinfo" ] && cp "$kinfo" "$stage/kernel.json" || true
+            (cd "$stage" && shasum -a 256 * > SHA256SUMS && cat SHA256SUMS)
+            zipname="wuji-ipados27-pe-v1.zip"
+            (cd "$stage" && zip -q -1 "$HOME/${zipname}" *)
+            dev_sha=$(git -C device rev-parse --short HEAD)
+            NOTES="Boot image for fastboot boot (memory boot, no flash) from UniXNU-wuji ${dev_sha}, kernel-ios27-v1 + prebuilt SILICIUM_UEFI.fd, CircleCI Xcode 26.6."
+            if gh release view "wuji-pe-v1" --repo "${GH_OWNER}/UniXNU-wuji-artifacts" >/dev/null 2>&1; then
+              gh release upload "wuji-pe-v1" "$HOME/${zipname}" --repo "${GH_OWNER}/UniXNU-wuji-artifacts" --clobber
+            else
+              gh release create "wuji-pe-v1" "$HOME/${zipname}" --repo "${GH_OWNER}/UniXNU-wuji-artifacts" --title "wuji-pe-v1" --notes "$NOTES"
             fi
             rm -rf "$stage" "$HOME/${zipname}"
 
