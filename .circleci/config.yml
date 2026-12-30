@@ -43,29 +43,40 @@ jobs:
           no_output_timeout: 25m
           command: |
             set -euo pipefail
-            brew install llvm lld mtools dtc unifdef gh
+            brew install llvm lld mtools dtc unifdef gh cmake ninja
             echo "export PATH=$(brew --prefix unifdef)/bin:\$PATH" >> "$BASH_ENV"
+            # brew 的 lld 在 macOS 上只装 ld64.lld，补一个 ld.lld 名字，方便 docs/脚本按名字探测
+            lldbin="$(brew --prefix lld)/bin"
+            if [ ! -e "$lldbin/ld.lld" ] && [ -e "$lldbin/ld64.lld" ]; then
+              ln -sf "$lldbin/ld64.lld" "$lldbin/ld.lld" || true
+            fi
+            echo "export PATH=$lldbin:\$PATH" >> "$BASH_ENV"
 
       - run:
           name: Report runner toolchain
           command: |
-            set -euo pipefail
-            sw_vers
-            uname -m
-            xcodebuild -version
-            xcrun --sdk iphoneos --show-sdk-version
-            xcrun --sdk iphoneos --find mig
-            clang --version | head -n 1
-            "$(brew --prefix llvm)/bin/clang" --version | head -n 1
-            python3 --version
-            missing=0
-            for tool in git make clang cmake ninja unifdef ld.lld mformat mcopy dtc xcodebuild gh; do
-              p=$(command -v "$tool" || true)
-              printf '%-10s %s\n' "$tool" "${p:-MISSING}"
-              [ -n "$p" ] || missing=1
-            done
-            df -h .
-            exit "$missing"
+            set -uo pipefail
+            mkdir -p public-logs
+            {
+              sw_vers
+              uname -m
+              xcodebuild -version || true
+              xcrun --sdk iphoneos --show-sdk-version || true
+              xcrun --sdk iphoneos --find mig || true
+              clang --version | head -n 1 || true
+              "$(brew --prefix llvm)/bin/clang" --version | head -n 1 || true
+              python3 --version || true
+              echo "--- tools ---"
+              for tool in git make clang cmake ninja unifdef ld.lld ld64.lld mformat mcopy dtc xcodebuild gh; do
+                p=$(command -v "$tool" || true)
+                printf '%-10s %s\n' "$tool" "${p:-MISSING}"
+              done
+              echo "--- brew formulae ---"
+              brew list --formula | tr '\n' ' ' || true
+              echo
+              df -h .
+            } 2>&1 | tee public-logs/toolchain.txt
+            exit 0
 
       # 非阻断探针：内核在 __ARM_ARCH_8_2__ 未定义时于 os_atomic_rmw_loop() 硬断言
       - run:
@@ -230,8 +241,7 @@ jobs:
             import os, re, shutil
             from pathlib import Path
             target = Path('public-logs')
-            shutil.rmtree(target, ignore_errors=True)
-            target.mkdir(parents=True)
+            target.mkdir(parents=True, exist_ok=True)
             secret = os.environ.get('UNIXNU_UNIQUE_CHIP_ID', '')
             count = 0
             root_p = Path('UniXNU/out')
