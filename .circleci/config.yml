@@ -43,7 +43,9 @@ jobs:
           no_output_timeout: 25m
           command: |
             set -euo pipefail
-            brew install llvm lld mtools dtc unifdef gh cmake ninja
+            # glslang: build-turnip-darwin.py 第 37 行硬要求 glslangValidator（Vulkan runtime 的着色器编译）
+            # bison/flex: IR3 解析器要 bison>=3.7、mesa 的 meson 会探测 flex
+            brew install llvm lld mtools dtc unifdef gh cmake ninja glslang bison flex
             # ipsw CLI：解密 IPSW 里的 AEA 组件必需；brew tap 在 runner 上常失败，直接取官方 darwin_arm64 二进制
             if ! command -v ipsw >/dev/null 2>&1; then
               mkdir -p "$HOME/tools/ipsw"
@@ -78,6 +80,8 @@ jobs:
               ln -sf "$lldbin/ld64.lld" "$lldbin/ld.lld" || true
             fi
             echo "export PATH=$lldbin:\$PATH" >> "$BASH_ENV"
+            command -v glslangValidator >/dev/null 2>&1 \
+              || { echo "glslangValidator 缺失，中止（build-turnip-darwin.py 会直接退出）"; exit 1; }
 
       - run:
           name: Report runner toolchain
