@@ -373,6 +373,27 @@ jobs:
             [ "$avail" -ge 55 ] || { echo "磁盘不足 55 GiB，中止以免中途写满"; exit 1; }
 
       - run:
+          name: Merge upstream mesa patch set into the device patch set
+          command: |
+            set -euo pipefail
+            # tree/patches/mesa 来自 feeds 的模块解析：设备仓自带 patches/mesa（9 个 wuji-* 补丁），
+            # device(优先级 4) 压过 base(6)，于是核心仓 patches/mesa 的 36 个补丁被整目录遮蔽，
+            # payload 阶段 build-boot-runtime.py 应用 patches/mesa/freedreno-tools-nir.patch 时报
+            # "can't open patch ... No such file or directory"（exit 128）。
+            # 只在一次性沙箱克隆里把核心仓补丁并入设备侧集合：wuji-* 原样保留且不参与应用，
+            # 仓库内容不变。
+            src=UniXNU/patches/mesa
+            dst=device/patches/mesa
+            mkdir -p "$dst"
+            copied=0
+            for f in "$src"/*.patch; do
+              b=$(basename "$f")
+              if [ ! -f "$dst/$b" ]; then cp "$f" "$dst/$b"; copied=$((copied+1)); fi
+            done
+            echo "mesa patch set merged: copied=$copied total=$(ls -1 "$dst" | wc -l | tr -d ' ')"
+            test -f "$dst/freedreno-tools-nir.patch" || { echo "mesa patch merge failed"; exit 1; }
+
+      - run:
           name: Build kernel + Data seed + payload (IPSW runtime)
           no_output_timeout: 60m
           command: |
