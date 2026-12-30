@@ -313,23 +313,23 @@ jobs:
             # wuji 不用 NativeAdreno 内核驱动（图形走 GOP / offline IAB 路径），所以这里只清空它的
             # build/outputs：目录仍旧检出并被 tree.assemble 链接，供 build-adreno-metal-plugin.py 的
             # -I drivers/Adreno740 头文件使用，但不再要求内核提供该归档、内核产物与原来保持一致。
-            python3 - <<'PY'
+            python3 -c '
             import re
-            path = 'components.toml'
+            path = "components.toml"
             text = open(path).read()
-            parts = text.split('\n[[component]]\n')
+            parts = text.split("\n[[component]]\n")
             hit = 0
             for i, seg in enumerate(parts):
-                head, sep, body = seg.partition('\n')
-                if head.strip() != 'id = "Adreno740"':
+                head, sep, body = seg.partition("\n")
+                if head.strip() != "id = \"Adreno740\"":
                     continue
-                body = re.sub(r'(?m)^build = \[.*?\]$', 'build = []', body, count=1)
-                body = re.sub(r'(?m)^outputs = \[.*?\]$', 'outputs = []', body, count=1)
+                body = re.sub("(?m)^build = \\[.*?\\]$", "build = []", body, count=1)
+                body = re.sub("(?m)^outputs = \\[.*?\\]$", "outputs = []", body, count=1)
                 parts[i] = head + sep + body
                 hit += 1
-            open(path, 'w').write('\n[[component]]\n'.join(parts))
-            print('Adreno740 neutralized:', hit)
-            PY
+            open(path, "w").write("\n[[component]]\n".join(parts))
+            print("Adreno740 neutralized:", hit)
+            '
             grep -n -A6 'id = "Adreno740"' components.toml | grep -E 'id = |build = |outputs = ' || true
 
       - run:
