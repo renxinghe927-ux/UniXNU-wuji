@@ -121,6 +121,28 @@ jobs:
           df -h "$GITHUB_WORKSPACE"
           exit "$missing"
 
+      # Non-blocking probe: the kernel build asserts on os_atomic_rmw_loop() when
+      # __ARM_ARCH_8_2__ is undefined. Print what this Xcode's clang really targets.
+      - name: Diagnose arm64 target ISA macros (non-blocking)
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          echo "SDK=$SDK"
+          echo "clang: $(clang --version | head -n 1)"
+          probe() {
+            echo "===== $* ====="
+            clang "$@" -isysroot "$SDK" -dM -E -x c /dev/null 2>&1 \
+              | grep -E '__ARM_ARCH|__ARM_FEATURE_ATOMICS|__ARM_FEATURE_LSE|__ARM_FEATURE_PAC' \
+              | sort || true
+          }
+          probe -arch arm64
+          probe -arch arm64e
+          probe -arch arm64e -mkernel
+          probe -arch arm64 -march=armv8.2-a
+          probe -arch arm64e -march=armv8.2-a
+          echo "DIAG-OK"
+
       - name: Stage GPU firmware from private artifacts repo (private release only)
         if: inputs.publish_private_tag != ''
         env:
