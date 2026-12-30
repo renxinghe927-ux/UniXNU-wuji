@@ -174,6 +174,59 @@ jobs:
           work=$(python3 -c "import json; d=json.load(open('../status-ipados27.json')); print(d.get('work',''))")
           echo "work=$work" >> "$GITHUB_OUTPUT"
 
+      - name: Sanitize unsupported clang warning flags (Xcode 26.3 shim)
+        working-directory: UniXNU
+        run: |
+          set -euo pipefail
+          # Upstream archive recipes (build-arm-driver.py, build-libpthread-kernel.py,
+          # build-mockfs-fixture.py, ...) pass -Werror plus -Wno-* flags that only newer
+          # Apple clang knows, e.g. -Wno-unnecessary-virtual-specifier, which clang 17
+          # (Xcode 26.3) rejects outright and therefore aborts component-ArmDTPlatform.
+          # Drop only the flags this clang actually rejects; keep everything it accepts.
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          python3 - "$SDK" <<'PY'
+          import re, subprocess, sys
+          from pathlib import Path
+
+          sdk = sys.argv[1]
+          token_re = re.compile(r'-Wno-[A-Za-z0-9-]+')
+          roots = [Path('.')]
+          files = [p for r in roots for p in r.rglob('*')
+                   if p.is_file() and p.suffix in ('.py', '.sh') and '.git/' not in p.as_posix()]
+          cand = set()
+          for p in files:
+              try:
+                  cand.update(token_re.findall(p.read_text(errors='ignore')))
+              except OSError:
+                  pass
+
+          dropped = []
+          for tok in sorted(cand):
+              r = subprocess.run(
+                  ['clang', '-arch', 'arm64e', '-isysroot', sdk, '-Werror', tok,
+                   '-dM', '-E', '-x', 'c', '/dev/null'],
+                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+              if r.returncode != 0:
+                  dropped.append(tok)
+
+          print(f'probed {len(cand)} warning flags; rejected by this clang: {dropped}')
+          if not dropped:
+              sys.exit(0)
+
+          pats = {tok: re.compile(r'\s*' + re.escape(tok) + r'(?![A-Za-z0-9-])') for tok in dropped}
+          for p in files:
+              try:
+                  text = p.read_text()
+              except OSError:
+                  continue
+              new = text
+              for pat in pats.values():
+                  new = pat.sub('', new)
+              if new != text:
+                  p.write_text(new)
+                  print(f'patched {p}')
+          PY
+
       - name: Build kernel
         id: kernel
         working-directory: UniXNU
