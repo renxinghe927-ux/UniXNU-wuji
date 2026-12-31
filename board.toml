@@ -63,6 +63,12 @@ dtb_node = [{ path = "/reserved-memory/splash_region", props = [{ name = "label"
 
 [bootimg.image]
 kernel_compression = "none"
+# Wuji 的 ABL 在 fastboot boot 时要求镜像长度恰好等于 boot 分区大小（0x6000000 = 96 MiB），
+# 而 iPadOS 27 的 payload FAT 有 176 MiB（已用 110.6 MiB：kernel.mac 93.8 MB + GPU addon 20.8 MB），
+# 未压缩怎么都塞不进去，ABL 一律回 "Failed to load/authenticate boot image: Load Error"。
+# 按 1 MiB 块做 UEFI 压缩（固件里的 UniXNURamDiskDxe 在线解压），压缩后 ~50 MB，留足余量。
+ramdisk_compression = "uefi-chunks"
+ramdisk_max_bytes = 96000000
 
 [payload]
 volume = "WUJI"

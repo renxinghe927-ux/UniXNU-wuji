@@ -307,6 +307,23 @@ jobs:
             ls -l uefi/BootShim/BootShim.S uefi/Resources/Configs/wuji.toml uefi/Resources/Scripts/mkbootimg.py
 
       - run:
+          name: Build TianoCompress (EDK II BaseTools) for the compressed ramdisk
+          no_output_timeout: 25m
+          command: |
+            set -euo pipefail
+            # board.toml [bootimg.image] ramdisk_compression = "uefi-chunks" 要把 payload FAT
+            # 按 1 MiB 块压成 UEFI 压缩流，需要 EDK II 的 TianoCompress。
+            # CI 走的是预置 FD，不跑 build firmware，所以 BaseTools 不存在，这里单独取
+            # mu_basecore 子模块并现编（unixnu/scripts/unixnu/ramdisk.py 先用 shutil.which 找它）。
+            cd uefi
+            git submodule update --init --depth=1 Mu_Basecore
+            make -C Mu_Basecore/BaseTools/Source/C -j4
+            ls -l Mu_Basecore/BaseTools/Source/C/bin/TianoCompress
+            echo "export PATH=$PWD/Mu_Basecore/BaseTools/Source/C/bin:\$PATH" >> "$BASH_ENV"
+            export PATH="$PWD/Mu_Basecore/BaseTools/Source/C/bin:$PATH"
+            command -v TianoCompress
+
+      - run:
           name: Fetch prebuilt UEFI firmware volume
           command: |
             set -euo pipefail
