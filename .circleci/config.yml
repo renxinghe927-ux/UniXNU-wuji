@@ -403,7 +403,7 @@ jobs:
             test -f "$dst/freedreno-tools-nir.patch" || { echo "mesa patch merge failed"; exit 1; }
 
       - run:
-          name: Build kernel + Data seed + payload (IPSW runtime)
+          name: Build kernel + Data seed + GPU addon (IPSW runtime)
           no_output_timeout: 60m
           command: |
             set -euo pipefail
@@ -421,7 +421,7 @@ jobs:
             set +e
             sudo -E env "PATH=$PATH" "HOME=$HOME" "RUSTUP_HOME=$HOME/.rustup" "CARGO_HOME=$HOME/.cargo" \
               "SDKROOT=$SDKROOT" "UNIXNU_UNIQUE_CHIP_ID=${UNIXNU_UNIQUE_CHIP_ID:-}" \
-              ./unixnu build kernel userdata payload -D ../device --init-data
+              ./unixnu build kernel runtime -D ../device --init-data
             rc=$?
             set -e
             if [ $rc -ne 0 ]; then
@@ -437,6 +437,37 @@ jobs:
               ls -ld "$TREE/drivers/AdrenoMetal" 2>&1 || true
               readlink -f "$TREE/drivers/AdrenoMetal" 2>&1 || true
               ls "$TREE/drivers" 2>&1 | head -20 || true
+            fi
+            exit $rc
+
+      - run:
+          name: Assemble payload from built kernel, Data seed and GPU addon
+          no_output_timeout: 45m
+          command: |
+            set -euo pipefail
+            cd UniXNU
+            WORK=out/wuji/ipados-27.0.1-24A446/wuji_ipados27
+            python3 - "$WORK/runtime/inputs.json" > /tmp/pinputs.sh <<'PY'
+            import json, shlex, sys
+            d = json.load(open(sys.argv[1]))['inputs']
+            for key in ('data_ramdisk', 'trust_cache', 'gpu_addon'):
+                print('export %s=%s' % (key.upper(), shlex.quote(d[key]['path'])))
+            PY
+            cat /tmp/pinputs.sh
+            . /tmp/pinputs.sh
+            test -f "$DATA_RAMDISK" && test -f "$GPU_ADDON" && test -f "$TRUST_CACHE"
+            SDKROOT=$(xcrun --sdk iphoneos --show-sdk-path)
+            set +e
+            sudo -E env "PATH=$PATH" "HOME=$HOME" "RUSTUP_HOME=$HOME/.rustup" "CARGO_HOME=$HOME/.cargo" \
+              "SDKROOT=$SDKROOT" "UNIXNU_UNIQUE_CHIP_ID=${UNIXNU_UNIQUE_CHIP_ID:-}" \
+              ./unixnu build userdata payload -D ../device \
+                "--data-ramdisk=$DATA_RAMDISK" "--gpu-addon=$GPU_ADDON" "--owner-trust-cache=$TRUST_CACHE"
+            rc=$?
+            set -e
+            if [ $rc -ne 0 ]; then
+              echo "=== payload failure context ==="
+              ls -lh "$DATA_RAMDISK" "$GPU_ADDON" "$TRUST_CACHE" 2>&1 || true
+              tail -40 "$WORK/logs/runtime.log" 2>&1 || true
             fi
             exit $rc
 
