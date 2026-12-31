@@ -447,7 +447,7 @@ jobs:
             set -euo pipefail
             cd UniXNU
             WORK=out/wuji/ipados-27.0.1-24A446/wuji_ipados27
-            python3 - "$WORK/runtime/inputs.json" > /tmp/pinputs.sh <<'PY'
+            python3 - "$WORK/runtime/inputs.json" > /tmp/pinputs.sh \<<'PY'
             import json, shlex, sys
             d = json.load(open(sys.argv[1]))['inputs']
             for key in ('data_ramdisk', 'trust_cache', 'gpu_addon'):
