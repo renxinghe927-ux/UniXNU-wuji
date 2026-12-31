@@ -486,7 +486,11 @@ jobs:
             export PATH="$(brew --prefix llvm)/bin:$PATH"
             cd UniXNU
             mkdir -p ../pe_out
+            # [bootimg] has dtb_node but no dtb/template: compile the device DT ourselves.
+            dtc -I dts -O dtb -i ../device/soc/sm8850/dts -o ../pe_out/wuji.dtb ../device/dts/wuji.dts
+            ls -lh ../pe_out/wuji.dtb
             ./unixnu bootimg -D ../device --uefi ../uefi --fd ../fd/SILICIUM_UEFI.fd \
+              --dtb ../pe_out/wuji.dtb --ramdisk "$(find out -name payload.img | head -n 1)" \
               -o ../pe_out/wuji-ipados27-boot-pe-v1.img
             ls -lh ../pe_out/
 
