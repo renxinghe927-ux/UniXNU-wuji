@@ -45,7 +45,9 @@ jobs:
             set -euo pipefail
             # glslang: build-turnip-darwin.py 第 37 行硬要求 glslangValidator（Vulkan runtime 的着色器编译）
             # bison/flex: IR3 解析器要 bison>=3.7、mesa 的 meson 会探测 flex
-            brew install llvm lld mtools dtc unifdef gh cmake ninja glslang bison flex
+            # glslc(shaderc) 与 spirv-val(spirv-tools)：gen-turnip-smoke-shaders.py 用它们把
+            # drivers/AdrenoMetal/shaders 的 GLSL 编成 SPIR-V 再校验，缺一个就 FileNotFoundError
+            brew install llvm lld mtools dtc unifdef gh cmake ninja glslang bison flex shaderc spirv-tools
             # ipsw CLI：解密 IPSW 里的 AEA 组件必需；brew tap 在 runner 上常失败，直接取官方 darwin_arm64 二进制
             if ! command -v ipsw >/dev/null 2>&1; then
               mkdir -p "$HOME/tools/ipsw"
@@ -82,6 +84,9 @@ jobs:
             echo "export PATH=$lldbin:\$PATH" >> "$BASH_ENV"
             command -v glslangValidator >/dev/null 2>&1 \
               || { echo "glslangValidator 缺失，中止（build-turnip-darwin.py 会直接退出）"; exit 1; }
+            for t in glslc spirv-val; do
+              command -v "$t" >/dev/null 2>&1 || { echo "$t 缺失，中止（gen-turnip-smoke-shaders.py 需要它）"; exit 1; }
+            done
 
       - run:
           name: Report runner toolchain
@@ -541,3 +546,4 @@ workflows:
             branches:
               only:
                 - ipados27
+
