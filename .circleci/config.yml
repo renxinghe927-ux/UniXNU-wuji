@@ -315,13 +315,21 @@ jobs:
             # 按 1 MiB 块压成 UEFI 压缩流，需要 EDK II 的 TianoCompress。
             # CI 走的是预置 FD，不跑 build firmware，所以 BaseTools 不存在，这里单独取
             # mu_basecore 子模块并现编（unixnu/scripts/unixnu/ramdisk.py 先用 shutil.which 找它）。
+            # 只编 TianoCompress：整目录 make 会连带编 BrotliCompress，它依赖 BaseTools 里
+            # BrotliCompress/brotli 这个二级子模块，不取就会 fatal error: constants.h not found。
             cd uefi
             git submodule update --init --depth=1 Mu_Basecore
-            make -C Mu_Basecore/BaseTools/Source/C -j4
-            ls -l Mu_Basecore/BaseTools/Source/C/bin/TianoCompress
-            echo "export PATH=$PWD/Mu_Basecore/BaseTools/Source/C/bin:\$PATH" >> "$BASH_ENV"
-            export PATH="$PWD/Mu_Basecore/BaseTools/Source/C/bin:$PATH"
+            cd Mu_Basecore/BaseTools/Source/C
+            make -j4 TianoCompress || {
+              echo "单目标失败，补 brotli 子模块后整目录重编"
+              git -C BrotliCompress submodule update --init --depth=1 || true
+              make -j4
+            }
+            ls -l bin/TianoCompress
+            echo "export PATH=$PWD/bin:\$PATH" >> "$BASH_ENV"
+            export PATH="$PWD/bin:$PATH"
             command -v TianoCompress
+            TianoCompress --version 2>&1 | head -3 || true
 
       - run:
           name: Fetch prebuilt UEFI firmware volume
